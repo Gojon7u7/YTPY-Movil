@@ -64,11 +64,14 @@ jobs:
           APK_ORIGINAL=$(find build/apk -name "*.apk" | head -n 1)
           apktool d -s "$APK_ORIGINAL" -o apk_modificado
 
-          # Activar extracción de binarios nativos y permisos de almacenamiento
+          # Activar extracción de binarios nativos y permisos de almacenamiento (Android 9 y 10+)
           sed -i 's/android:extractNativeLibs="[^"]*"//g' apk_modificado/AndroidManifest.xml
           sed -i 's/android:requestLegacyExternalStorage="[^"]*"//g' apk_modificado/AndroidManifest.xml
           sed -i 's/<application/<application android:extractNativeLibs="true" android:requestLegacyExternalStorage="true"/g' apk_modificado/AndroidManifest.xml
+          sed -i 's/android:maxSdkVersion="[0-9]*"//g' apk_modificado/AndroidManifest.xml
 
+          
+          
           # Inyectar para Celulares (arm64-v8a) y para Emuladores en PC (x86_64)
           mkdir -p apk_modificado/lib/arm64-v8a apk_modificado/lib/x86_64
           cp ./ffmpeg_arm64 apk_modificado/lib/arm64-v8a/libffmpeg.so
