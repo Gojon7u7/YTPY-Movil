@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+from collections import deque
 import flet as ft
 
 
@@ -25,6 +26,10 @@ def main(pagina: ft.Page):
 
     from modulos.motor_descarga import MotorDescargaMovil
     from modulos.gestor_actualizaciones import GestorActualizacionesMovil
+    from modulos.vistas_cola import (
+        construir_vista_cola_playlists,
+        construir_vista_cola_videos,
+    )
 
     motor = MotorDescargaMovil(ruta_datos)
 
@@ -36,10 +41,23 @@ def main(pagina: ft.Page):
     pagina.window.width = 420
     pagina.window.height = 820
 
+    # Soporte opcional de PermissionHandler para Android 9 si está presente en el build
+    gestor_permisos = None
+    if hasattr(ft, "PermissionHandler"):
+        try:
+            gestor_permisos = ft.PermissionHandler()
+            pagina.overlay.append(gestor_permisos)
+        except Exception:
+            gestor_permisos = None
+
     estado_app = {
         "datos_video": None,
         "modo_formato": "MP4",
     }
+
+    cola_tareas = deque()
+    lock_cola = threading.Lock()
+    estado_cola = {"procesando": False}
 
     calidades_mp3 = {
         "320 kbps (Máxima calidad)": "320",
@@ -64,7 +82,7 @@ def main(pagina: ft.Page):
         multiline=True,
         min_lines=5,
         max_lines=8,
-        hint_text="Pega aquí el contenido de tu archivo cookies.txt (formato Netscape) si necesitas descargar videos con restricción de edad...",
+        hint_text="Pega aquí el contenido de tu archivo cookies.txt (formato Netscape)...",
         text_size=12,
         bgcolor="#101017",
         border_color="#2e2e42",
@@ -73,7 +91,7 @@ def main(pagina: ft.Page):
     def guardar_cookies_modal(e):
         motor.guardar_cookies_texto(campo_cookies.value or "")
         dialogo_cookies.open = False
-        texto_estado.value = "Cookies guardadas correctamente en el escudo."
+        texto_estado.value = "Cookies guardadas correctamente."
         texto_estado.color = "#2a9d8f"
         pagina.update()
 
@@ -88,7 +106,56 @@ def main(pagina: ft.Page):
     pagina.overlay.append(dialogo_cookies)
 
     # =========================================================================
-    # CONTROLES DE LA INTERFAZ
+    # AVISO DE PERMISO DE ALMACENAMIENTO (ANDROID 9)
+    # =========================================================================
+    def verificar_permiso_almacenamiento(e=None):
+        if gestor_permisos is not None and hasattr(ft, "PermissionType"):
+            try:
+                gestor_permisos.request_permission(ft.PermissionType.STORAGE)
+            except Exception:
+                pass
+
+        nueva_ruta = motor.actualizar_carpeta_descargas()
+        texto_ruta_guardado.value = f"Carpeta destino: {nueva_ruta}"
+        banner_permiso.visible = motor.permiso_almacenamiento_faltante
+
+        if not motor.permiso_almacenamiento_faltante:
+            texto_estado.value = "Acceso a Download/YTPY activado."
+            texto_estado.color = "#2a9d8f"
+        else:
+            texto_estado.value = "Activa el permiso de Almacenamiento en Ajustes de la app y pulsa Verificar."
+            texto_estado.color = "#e9c46a"
+        pagina.update()
+
+    banner_permiso = ft.Container(
+        bgcolor="#2b2114",
+        border=ft.border.all(1, "#e9c46a"),
+        border_radius=12,
+        padding=12,
+        visible=motor.permiso_almacenamiento_faltante,
+        content=ft.Column(
+            spacing=8,
+            controls=[
+                ft.Text(
+                    "Permiso de almacenamiento requerido para guardar en Download/YTPY. "
+                    "Si estás en Android 9, habilita Almacenamiento en Ajustes de la app y pulsa Verificar.",
+                    size=12,
+                    color="#f4e2b8",
+                ),
+                ft.ElevatedButton(
+                    text="Solicitar / Verificar permiso",
+                    bgcolor="#e9c46a",
+                    color="#12121a",
+                    height=36,
+                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+                    on_click=verificar_permiso_almacenamiento,
+                ),
+            ],
+        ),
+    )
+
+    # =========================================================================
+    # CONTROLES DE LA PANTALLA PRINCIPAL
     # =========================================================================
     encabezado = ft.Row(
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -97,7 +164,7 @@ def main(pagina: ft.Page):
                 spacing=2,
                 controls=[
                     ft.Text("YTPY Studio", size=26, weight=ft.FontWeight.BOLD, color="#ffffff"),
-                    ft.Text("Descargador 1080p/4K • MP4 / MP3 / FLAC", size=12, color="#8a8a9e"),
+                    ft.Text("Videos y Playlists • MP4 / MP3 / FLAC", size=12, color="#8a8a9e"),
                 ],
             ),
             ft.IconButton(
@@ -142,6 +209,8 @@ def main(pagina: ft.Page):
         width=400,
         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10)),
     )
+
+    texto_badge_cola = ft.Text("", size=12, weight=ft.FontWeight.BOLD, color="#3a86ff", visible=False)
 
     imagen_miniatura = ft.Image(
         src="https://via.placeholder.com/320x180.png?text=YTPY",
@@ -206,7 +275,6 @@ def main(pagina: ft.Page):
             pagina.update()
             return
 
-        # Limpiar el valor previo antes de asignar las nuevas opciones para forzar el refresco en Android
         menu_calidades.value = None
 
         if modo == "MP4":
@@ -242,7 +310,6 @@ def main(pagina: ft.Page):
     btn_mp4 = ft.ElevatedButton("Video MP4", bgcolor="#3a86ff", color="#ffffff", expand=True, on_click=lambda _: cambiar_formato("MP4"))
     btn_mp3 = ft.ElevatedButton("Audio MP3", bgcolor="#20202e", color="#ffffff", expand=True, on_click=lambda _: cambiar_formato("MP3"))
     btn_flac = ft.ElevatedButton("Audio FLAC", bgcolor="#20202e", color="#ffffff", expand=True, on_click=lambda _: cambiar_formato("FLAC"))
-
     fila_formatos = ft.Row(controls=[btn_mp4, btn_mp3, btn_flac], spacing=8)
 
     texto_estado = ft.Text("Listo para comenzar.", size=13, weight=ft.FontWeight.BOLD, color="#a8dadc")
@@ -250,10 +317,170 @@ def main(pagina: ft.Page):
     barra_progreso = ft.ProgressBar(value=0.0, bgcolor="#101017", color="#2a9d8f", height=10, border_radius=5)
     texto_ruta_guardado = ft.Text(f"Carpeta destino: {motor.ruta_descargas}", size=11, color="#6c6c80")
 
+    # =========================================================================
+    # MOTOR DE COLA SECUENCIAL EN SEGUNDO PLANO
+    # =========================================================================
+    def actualizar_badge(pendientes: int):
+        if pendientes > 0:
+            texto_badge_cola.value = f"En cola: {pendientes} pendiente(s)"
+            texto_badge_cola.visible = True
+        else:
+            texto_badge_cola.value = ""
+            texto_badge_cola.visible = False
+
+    def bloquear_controles_individuales(bloquear: bool):
+        boton_analizar.disabled = bloquear
+        if bloquear:
+            boton_descargar.disabled = True
+            menu_calidades.disabled = True
+        elif estado_app["datos_video"]:
+            boton_descargar.disabled = False
+            menu_calidades.disabled = False
+            cambiar_formato(estado_app["modo_formato"])
+
+    def agregar_tareas_a_cola(nuevas_tareas: list[dict]):
+        if not nuevas_tareas:
+            return
+
+        arrancar_hilo = False
+        with lock_cola:
+            for t in nuevas_tareas:
+                cola_tareas.append(t)
+            pendientes = len(cola_tareas)
+            if not estado_cola["procesando"]:
+                estado_cola["procesando"] = True
+                arrancar_hilo = True
+
+        actualizar_badge(pendientes)
+
+        if arrancar_hilo:
+            bloquear_controles_individuales(True)
+            pagina.update()
+            threading.Thread(target=trabajador_cola, daemon=True).start()
+        else:
+            texto_estado.value = f"Se añadieron {len(nuevas_tareas)} tarea(s) a la cola."
+            texto_estado.color = "#3a86ff"
+            pagina.update()
+
+    def trabajador_cola():
+        completadas = 0
+        ultima_ruta = motor.ruta_descargas
+        ultimo_error = None
+
+        while True:
+            with lock_cola:
+                if not cola_tareas:
+                    estado_cola["procesando"] = False
+                    break
+                tarea = cola_tareas.popleft()
+                restantes = len(cola_tareas)
+
+            actualizar_badge(restantes)
+            tipo = tarea["tipo"]
+            modo = tarea["modo_formato"]
+            calidad = tarea["calidad"]
+
+            barra_progreso.color = "#2a9d8f" if modo == "MP4" else ("#3a86ff" if modo == "MP3" else "#8338ec")
+            barra_progreso.value = 0.0
+
+            resultado = {"ok": False, "ruta": motor.ruta_descargas, "error": None}
+
+            def cb_prog(porcentaje, velocidad, eta, mensaje):
+                barra_progreso.value = porcentaje
+                texto_estado.value = mensaje
+                texto_estado.color = "#a8dadc"
+                texto_estadisticas.value = f"{int(porcentaje * 100)}% • Vel: {velocidad} • ETA: {eta}"
+                pagina.update()
+
+            def cb_ok(ruta_final):
+                resultado["ok"] = True
+                resultado["ruta"] = ruta_final
+
+            def cb_err(msg_err):
+                resultado["error"] = msg_err
+
+            if tipo == "playlist":
+                if tarea.get("urls") is None:
+                    texto_estado.value = "Analizando siguiente playlist en cola..."
+                    texto_estado.color = "#a8dadc"
+                    barra_progreso.value = None
+                    pagina.update()
+                    try:
+                        info_pl = motor.obtener_informacion_video(tarea["url"], modo_playlist=True)
+                        tarea["titulo"] = info_pl["titulo"]
+                        tarea["urls"] = [e["url"] for e in info_pl["entradas"]]
+                    except Exception as err_pl:
+                        ultimo_error = str(err_pl)
+                        continue
+
+                titulo_pl = tarea["titulo"]
+                urls_pl = tarea["urls"]
+                texto_titulo_video.value = f"[Playlist] {titulo_pl}"
+                texto_metadatos.value = f"Elementos: {len(urls_pl)}   |   En cola: {restantes}"
+                pagina.update()
+
+                motor.descargar_multimedia(
+                    tarea["url"],
+                    modo,
+                    calidad,
+                    cb_prog,
+                    cb_ok,
+                    cb_err,
+                    es_playlist=True,
+                    nombre_playlist=titulo_pl,
+                    lista_urls=urls_pl,
+                    calidad_flexible=True,
+                )
+            else:
+                titulo_vid = tarea.get("titulo") or tarea["url"]
+                texto_titulo_video.value = titulo_vid
+                texto_metadatos.value = f"Formato: {modo}   |   En cola: {restantes}"
+                pagina.update()
+
+                etiqueta_c = f"(restantes: {restantes})" if restantes > 0 else ""
+                motor.descargar_multimedia(
+                    tarea["url"],
+                    modo,
+                    calidad,
+                    cb_prog,
+                    cb_ok,
+                    cb_err,
+                    es_playlist=False,
+                    calidad_flexible=bool(tarea.get("calidad_flexible", True)),
+                    etiqueta_cola=etiqueta_c,
+                )
+
+            if resultado["ok"]:
+                completadas += 1
+                ultima_ruta = resultado["ruta"]
+                texto_ruta_guardado.value = f"Carpeta destino: {ultima_ruta}"
+                banner_permiso.visible = motor.permiso_almacenamiento_faltante
+            else:
+                ultimo_error = resultado["error"]
+
+        actualizar_badge(0)
+        bloquear_controles_individuales(False)
+
+        if completadas > 0:
+            barra_progreso.value = 1.0
+            texto_estado.value = f"Descarga finalizada ({completadas} tarea(s))."
+            texto_estado.color = "#2a9d8f"
+            texto_estadisticas.value = "100% • Finalizado"
+            texto_ruta_guardado.value = f"Guardado en: {ultima_ruta}"
+        else:
+            barra_progreso.value = 0.0
+            texto_estado.value = f"Error: {str(ultimo_error or 'Fallo en la descarga')[:75]}"
+            texto_estado.color = "#e63946"
+
+        pagina.update()
+
+    # =========================================================================
+    # ANÁLISIS Y DESCARGA INDIVIDUAL
+    # =========================================================================
     def iniciar_analisis(e):
         enlace = (entrada_url.value or "").strip()
         if not enlace:
-            texto_estado.value = "Por favor, pega un enlace válido de YouTube."
+            texto_estado.value = "Introduce un enlace válido de YouTube."
             texto_estado.color = "#e63946"
             pagina.update()
             return
@@ -263,13 +490,13 @@ def main(pagina: ft.Page):
         boton_descargar.disabled = True
         menu_calidades.disabled = True
         barra_progreso.value = None
-        texto_estado.value = "Extrayendo metadatos y resoluciones del enlace...."
+        texto_estado.value = "Extrayendo metadatos y resoluciones del enlace..."
         texto_estado.color = "#a8dadc"
         pagina.update()
 
         def tarea_analisis():
             try:
-                datos = motor.obtener_informacion_video(enlace)
+                datos = motor.obtener_informacion_video(enlace, modo_playlist=False)
                 estado_app["datos_video"] = datos
 
                 texto_titulo_video.value = datos["titulo"]
@@ -304,7 +531,7 @@ def main(pagina: ft.Page):
         if not estado_app["datos_video"]:
             return
 
-        enlace = (entrada_url.value or "").strip()
+        enlace = estado_app["datos_video"].get("url_trabajo") or (entrada_url.value or "").strip()
         modo = estado_app["modo_formato"]
         seleccion = menu_calidades.value
 
@@ -322,48 +549,59 @@ def main(pagina: ft.Page):
         else:
             valor_calidad = "0"
 
-        boton_analizar.disabled = True
-        boton_descargar.disabled = True
-        boton_descargar.text = "Descargando..."
-        menu_calidades.disabled = True
-        barra_progreso.value = 0.0
-        pagina.update()
-
-        def cb_progreso(porcentaje, velocidad, eta, mensaje):
-            barra_progreso.value = porcentaje
-            texto_estado.value = mensaje
-            texto_estado.color = "#a8dadc"
-            texto_estadisticas.value = f"{int(porcentaje * 100)}% • Vel: {velocidad} • ETA: {eta}"
-            pagina.update()
-
-        def cb_completado(ruta_final):
-            barra_progreso.value = 1.0
-            texto_estado.value = f"¡Completado! Guardado en: {ruta_final}"
-            texto_estado.color = "#2a9d8f"
-            texto_estadisticas.value = "100% • Finalizado"
-            boton_analizar.disabled = False
-            boton_descargar.disabled = False
-            menu_calidades.disabled = False
-            cambiar_formato(modo)
-            pagina.update()
-
-        def cb_error(msg_error):
-            texto_estado.value = f"Error: {msg_error[:75]}"
-            texto_estado.color = "#e63946"
-            boton_analizar.disabled = False
-            boton_descargar.disabled = False
-            menu_calidades.disabled = False
-            cambiar_formato(modo)
-            pagina.update()
-
-        threading.Thread(
-            target=motor.descargar_multimedia,
-            args=(enlace, modo, valor_calidad, cb_progreso, cb_completado, cb_error),
-            daemon=True,
-        ).start()
+        agregar_tareas_a_cola([{
+            "tipo": "video",
+            "url": enlace,
+            "titulo": estado_app["datos_video"].get("titulo", enlace),
+            "modo_formato": modo,
+            "calidad": valor_calidad,
+            "etiqueta_calidad": seleccion,
+            "calidad_flexible": False,
+        }])
 
     boton_analizar.on_click = iniciar_analisis
     boton_descargar.on_click = iniciar_descarga
+
+    # =========================================================================
+    # NAVEGACIÓN ENTRE PANTALLAS (PRINCIPAL / PLAYLISTS / VIDEOS)
+    # =========================================================================
+    contenedor_pantalla = ft.SafeArea(content=ft.Container())
+
+    def volver_a_principal():
+        contenedor_pantalla.content = vista_principal
+        pagina.update()
+
+    def abrir_pantalla_playlists(e):
+        contenedor_pantalla.content = construir_vista_cola_playlists(
+            pagina, motor, estado_app["modo_formato"], volver_a_principal, agregar_tareas_a_cola
+        )
+        pagina.update()
+
+    def abrir_pantalla_videos(e):
+        contenedor_pantalla.content = construir_vista_cola_videos(
+            pagina, motor, estado_app["modo_formato"], volver_a_principal, agregar_tareas_a_cola
+        )
+        pagina.update()
+
+    boton_cola_playlists = ft.ElevatedButton(
+        text="+ Playlists en cola",
+        bgcolor="#232336",
+        color="#e2e2f0",
+        height=38,
+        expand=True,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+        on_click=abrir_pantalla_playlists,
+    )
+
+    boton_cola_videos = ft.ElevatedButton(
+        text="+ Videos en cola",
+        bgcolor="#232336",
+        color="#e2e2f0",
+        height=38,
+        expand=True,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+        on_click=abrir_pantalla_videos,
+    )
 
     tarjeta_busqueda = ft.Container(
         bgcolor="#181822",
@@ -375,6 +613,8 @@ def main(pagina: ft.Page):
             controls=[
                 ft.Row(controls=[entrada_url, boton_pegar], spacing=8),
                 boton_analizar,
+                ft.Row(controls=[boton_cola_playlists, boton_cola_videos], spacing=8),
+                texto_badge_cola,
             ],
         ),
     )
@@ -387,7 +627,10 @@ def main(pagina: ft.Page):
         content=ft.Column(
             spacing=12,
             controls=[
-                ft.Container(alignment=ft.alignment.center, content=ft.Column([placeholder_miniatura, imagen_miniatura])),
+                ft.Container(
+                    alignment=ft.alignment.center,
+                    content=ft.Column([placeholder_miniatura, imagen_miniatura]),
+                ),
                 texto_titulo_video,
                 texto_metadatos,
                 fila_formatos,
@@ -413,14 +656,13 @@ def main(pagina: ft.Page):
         ),
     )
 
-    pagina.add(
-        ft.SafeArea(
-            content=ft.Column(
-                spacing=12,
-                controls=[encabezado, tarjeta_busqueda, tarjeta_central, tarjeta_progreso],
-            )
-        )
+    vista_principal = ft.Column(
+        spacing=12,
+        controls=[encabezado, banner_permiso, tarjeta_busqueda, tarjeta_central, tarjeta_progreso],
     )
+
+    contenedor_pantalla.content = vista_principal
+    pagina.add(contenedor_pantalla)
 
 
 if __name__ == "__main__":
