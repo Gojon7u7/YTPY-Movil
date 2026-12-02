@@ -41,14 +41,7 @@ def main(pagina: ft.Page):
     pagina.window.width = 420
     pagina.window.height = 820
 
-    # Soporte opcional de PermissionHandler para Android 9 si está presente en el build
-    gestor_permisos = None
-    if hasattr(ft, "PermissionHandler"):
-        try:
-            gestor_permisos = ft.PermissionHandler()
-            pagina.overlay.append(gestor_permisos)
-        except Exception:
-            gestor_permisos = None
+    
 
     estado_app = {
         "datos_video": None,
@@ -106,15 +99,9 @@ def main(pagina: ft.Page):
     pagina.overlay.append(dialogo_cookies)
 
     # =========================================================================
-    # AVISO DE PERMISO DE ALMACENAMIENTO (ANDROID 9)
+    # AVISO COMPACTO DE PERMISO DE ALMACENAMIENTO (ANDROID 9)
     # =========================================================================
     def verificar_permiso_almacenamiento(e=None):
-        if gestor_permisos is not None and hasattr(ft, "PermissionType"):
-            try:
-                gestor_permisos.request_permission(ft.PermissionType.STORAGE)
-            except Exception:
-                pass
-
         nueva_ruta = motor.actualizar_carpeta_descargas()
         texto_ruta_guardado.value = f"Carpeta destino: {nueva_ruta}"
         banner_permiso.visible = motor.permiso_almacenamiento_faltante
@@ -123,31 +110,30 @@ def main(pagina: ft.Page):
             texto_estado.value = "Acceso a Download/YTPY activado."
             texto_estado.color = "#2a9d8f"
         else:
-            texto_estado.value = "Activa el permiso de Almacenamiento en Ajustes de la app y pulsa Verificar."
+            texto_estado.value = "Activa Almacenamiento en Ajustes de la app y pulsa Reintentar."
             texto_estado.color = "#e9c46a"
         pagina.update()
 
     banner_permiso = ft.Container(
-        bgcolor="#2b2114",
+        bgcolor="#241d12",
         border=ft.border.all(1, "#e9c46a"),
-        border_radius=12,
-        padding=12,
+        border_radius=10,
+        padding=ft.padding.symmetric(horizontal=12, vertical=8),
         visible=motor.permiso_almacenamiento_faltante,
-        content=ft.Column(
+        content=ft.Row(
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=8,
             controls=[
                 ft.Text(
-                    "Permiso de almacenamiento requerido para guardar en Download/YTPY. "
-                    "Si estás en Android 9, habilita Almacenamiento en Ajustes de la app y pulsa Verificar.",
-                    size=12,
+                    "Sin permiso para Download/YTPY. Actívalo en Ajustes.",
+                    size=11,
                     color="#f4e2b8",
+                    expand=True,
                 ),
-                ft.ElevatedButton(
-                    text="Solicitar / Verificar permiso",
-                    bgcolor="#e9c46a",
-                    color="#12121a",
-                    height=36,
-                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+                ft.TextButton(
+                    text="Reintentar",
+                    style=ft.ButtonStyle(color="#e9c46a"),
                     on_click=verificar_permiso_almacenamiento,
                 ),
             ],
@@ -658,7 +644,7 @@ def main(pagina: ft.Page):
 
     vista_principal = ft.Column(
         spacing=12,
-        controls=[encabezado, banner_permiso, tarjeta_busqueda, tarjeta_central, tarjeta_progreso],
+        controls=[encabezado, tarjeta_busqueda, tarjeta_central, tarjeta_progreso, banner_permiso],
     )
 
     contenedor_pantalla.content = vista_principal
