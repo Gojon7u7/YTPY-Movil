@@ -53,12 +53,12 @@ jobs:
           docker cp "$ID_ARM:/ffprobe" ./ffprobe_arm64
           docker rm "$ID_ARM"
 
-          # 2. Extraer binarios ARMv7 estáticos (celulares de 32 bits / Android Go)
-          docker pull --platform linux/arm/v7 mwader/static-ffmpeg:7.1
-          ID_ARM32=$(docker create --platform linux/arm/v7 mwader/static-ffmpeg:7.1)
-          docker cp "$ID_ARM32:/ffmpeg" ./ffmpeg_armv7
-          docker cp "$ID_ARM32:/ffprobe" ./ffprobe_armv7
-          docker rm "$ID_ARM32"
+          # 2. Descargar binarios ARMv7 estáticos (celulares de 32 bits / Android Go)
+          wget -q https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-armhf-static.tar.xz
+          tar -xf ffmpeg-release-armhf-static.tar.xz
+          CARPETA_ARM32=$(find . -maxdepth 1 -type d -name "ffmpeg-*-armhf-static" | head -n 1)
+          cp "$CARPETA_ARM32/ffmpeg" ./ffmpeg_armv7
+          cp "$CARPETA_ARM32/ffprobe" ./ffprobe_armv7
 
           # 3. Extraer binarios x86_64 estáticos (emulador LDPlayer en PC)
           docker pull --platform linux/amd64 mwader/static-ffmpeg:7.1
