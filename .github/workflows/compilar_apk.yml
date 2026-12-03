@@ -1,4 +1,4 @@
-name: Compilar YTPY Android APK (con FFmpeg y FFprobe ARM64)
+name: Compilar YTPY Android APK (ARM64, ARMv7 y x86_64)
 
 on:
   workflow_dispatch:
@@ -37,23 +37,23 @@ jobs:
           pip install flet==0.25.2
           flet build apk --project "YTPY Studio" --description "Descargador Profesional MP4 MP3 FLAC" --android-permissions android.permission.READ_EXTERNAL_STORAGE=True android.permission.WRITE_EXTERNAL_STORAGE=True android.permission.MANAGE_EXTERNAL_STORAGE=True --no-rich-output
 
-      - name: 6. Inyectar FFmpeg y FFprobe (ARM64 para Celular y x86_64 para Emulador LDPlayer)
+      - name: 6. Inyectar FFmpeg y FFprobe (ARM64, ARMv7 32-bit y x86_64)
         run: |
           sudo apt-get update && sudo apt-get install -y wget xz-utils zip unzip
-          
+
           # Instalar Apktool desde GitHub Releases
           sudo wget https://raw.githubusercontent.com/iBotPeaches/Apktool/master/scripts/linux/apktool -O /usr/local/bin/apktool
           sudo wget https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar -O /usr/local/bin/apktool.jar
           sudo chmod +x /usr/local/bin/apktool
 
-         # 1. Extraer binarios ARM64 estáticos (celulares de 64 bits)
+          # 1. Extraer binarios ARM64 estáticos (celulares de 64 bits)
           docker pull --platform linux/arm64 mwader/static-ffmpeg:7.1
           ID_ARM=$(docker create --platform linux/arm64 mwader/static-ffmpeg:7.1)
           docker cp "$ID_ARM:/ffmpeg" ./ffmpeg_arm64
           docker cp "$ID_ARM:/ffprobe" ./ffprobe_arm64
           docker rm "$ID_ARM"
 
-          # 2. Extraer binarios ARMv7 estáticos (celulares de 32 bits / Android Go como ZTE Blade A34)
+          # 2. Extraer binarios ARMv7 estáticos (celulares de 32 bits / Android Go)
           docker pull --platform linux/arm/v7 mwader/static-ffmpeg:7.1
           ID_ARM32=$(docker create --platform linux/arm/v7 mwader/static-ffmpeg:7.1)
           docker cp "$ID_ARM32:/ffmpeg" ./ffmpeg_armv7
@@ -77,8 +77,6 @@ jobs:
           sed -i 's/<application/<application android:extractNativeLibs="true" android:requestLegacyExternalStorage="true"/g' apk_modificado/AndroidManifest.xml
           sed -i 's/android:maxSdkVersion="[0-9]*"//g' apk_modificado/AndroidManifest.xml
 
-          
-          
           # Inyectar para 64 bits (arm64-v8a), 32 bits (armeabi-v7a) y Emuladores (x86_64)
           mkdir -p apk_modificado/lib/arm64-v8a apk_modificado/lib/armeabi-v7a apk_modificado/lib/x86_64
           cp ./ffmpeg_arm64 apk_modificado/lib/arm64-v8a/libffmpeg.so
@@ -88,7 +86,6 @@ jobs:
           cp ./ffmpeg_x86_64 apk_modificado/lib/x86_64/libffmpeg.so
           cp ./ffprobe_x86_64 apk_modificado/lib/x86_64/libffprobe.so
           chmod 755 apk_modificado/lib/arm64-v8a/libff*.so apk_modificado/lib/armeabi-v7a/libff*.so apk_modificado/lib/x86_64/libff*.so
-          chmod 755 apk_modificado/lib/x86_64/libffmpeg.so apk_modificado/lib/x86_64/libffprobe.so
 
           # Reconstruir y firmar el APK
           apktool b --use-aapt2 apk_modificado -o ytpy_sin_firmar.apk
