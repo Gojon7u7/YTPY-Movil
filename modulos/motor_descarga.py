@@ -121,6 +121,7 @@ class MotorDescargaMovil:
         return self.ruta_descargas
 
     def _buscar_carpeta_lib_android(self) -> str:
+        carpetas_directas = set()
         raices_app = set()
 
         if os.path.exists("/proc/self/maps"):
@@ -130,7 +131,11 @@ class MotorDescargaMovil:
                         if "/data/app/" in linea:
                             partes = linea.strip().split(" ")
                             ruta = partes[-1].split("!")[0]
-                            actual = os.path.dirname(ruta)
+                            dir_directo = os.path.dirname(ruta)
+                            if "/lib/" in dir_directo:
+                                carpetas_directas.add(dir_directo)
+
+                            actual = dir_directo
                             for _ in range(4):
                                 if os.path.basename(actual).startswith("com.flet") or os.path.exists(
                                     os.path.join(actual, "lib")
@@ -139,6 +144,10 @@ class MotorDescargaMovil:
                                 actual = os.path.dirname(actual)
             except Exception:
                 pass
+
+        for carpeta in carpetas_directas:
+            if os.path.exists(os.path.join(carpeta, "libffmpeg.so")):
+                return carpeta
 
         for raiz in raices_app:
             for dir_actual, _, archivos in os.walk(raiz):
